@@ -182,6 +182,7 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
     { label: 'Stopp 8 %', price: stopBase * 0.92 },
     { label: 'Stopp 10 %', price: stopBase * 0.9 },
     { label: 'Stopp 12 %', price: stopBase * 0.88 },
+    { label: 'Stopp 15 %', price: stopBase * 0.85 },
   ];
 
   const d = detail;
@@ -314,7 +315,7 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
                 <Chip label={tsActive ? '✓ aktiv' : 'noch nicht aktiv'} size="small" color={tsActive ? 'warning' : 'default'} />
               </Box>
               {tsActive && <Typography variant="caption" color="text.secondary" display="block" mb={1}>Stoppkurse basieren auf aktuellem Kurs {fmtEur(currentPrice)}</Typography>}
-              <Box display="grid" gridTemplateColumns="repeat(3, 1fr)" gap={1.5}>
+              <Box display="grid" gridTemplateColumns="repeat(4, 1fr)" gap={1.5}>
                 {stops.map(({ label, price }) => (
                   <Paper key={label} variant="outlined"
                     sx={{ p: 1.5, textAlign: 'center', borderColor: tsActive ? 'warning.main' : 'divider', bgcolor: tsActive ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>

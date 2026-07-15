@@ -441,7 +441,7 @@ const Dashboard: React.FC = () => {
                                       <span className="fee-label">TS ab</span>
                                       {formatAmount(toNative(tsActivation), tsActivation, nativeCurrency, showEur)}
                                     </span>
-                                    {([0.08, 0.10, 0.12] as const).map((drop, i) => (
+                                    {([0.08, 0.10, 0.12, 0.15] as const).map((drop, i) => (
                                       <React.Fragment key={drop}>
                                         <span className="fee-sep">{i === 0 ? '→' : '·'}</span>
                                         <span className={`fee-group${tsActive ? ' fee-ts-stop' : ''}`}>
