@@ -23,6 +23,7 @@ import PortfolioAnalysis from '../components/PortfolioAnalysis';
 import BrokerSettings from '../components/BrokerSettings';
 import { normalizeQuote, formatAmount } from '../utils/currency';
 import { positionMetrics } from '../utils/metrics';
+import { buildTrailingStopLevels, getEffectiveTrailingStopPrice, getTrailingStopActivationPrice } from '../utils/portfolio';
 import type { Position, Quote, Transaction } from '../types';
 import './Dashboard.css';
 
@@ -30,6 +31,8 @@ const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:3001/api';
 
 type Quotes = Record<number, Quote | null>;
 type FxRates = Record<string, number>; // native currency units per 1 EUR
+
+const trailingStopOptions = [0.08, 0.10, 0.12, 0.15] as const;
 
 const Dashboard: React.FC = () => {
   const { user, logout } = useAuth();
@@ -44,6 +47,7 @@ const Dashboard: React.FC = () => {
   const [quotesUpdatedAt, setQuotesUpdatedAt] = useState<Date | null>(null);
   const [autoUpdate, setAutoUpdate] = useState(false);
   const [showEur, setShowEur] = useState(false);
+  const [showIrr, setShowIrr] = useState(true);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [selectedPosition, setSelectedPosition] = useState<Position | null>(null);
@@ -127,10 +131,36 @@ const Dashboard: React.FC = () => {
   useEffect(() => { loadPositions(); }, [loadPositions]);
 
   useEffect(() => {
+    if (!selectedPosition) return;
+    const refreshed = positions.find((position) => position.id === selectedPosition.id);
+    if (refreshed) setSelectedPosition(refreshed);
+  }, [positions, selectedPosition]);
+
+  useEffect(() => {
     if (positions.length === 0 || !autoUpdate) return;
     const interval = setInterval(() => loadQuotes(positions), 20000);
     return () => clearInterval(interval);
   }, [positions, loadQuotes, autoUpdate]);
+
+  useEffect(() => {
+    if (positions.length === 0 || Object.keys(quotes).length === 0) return;
+    const toSync = positions.filter((position) => {
+      if (!position.trailing_stop_active || position.trailing_stop_percent == null) return false;
+      const price = priceInEur(quotes[position.id]);
+      if (price == null) return false;
+      return position.highest_price == null || price > position.highest_price;
+    });
+    if (toSync.length === 0) return;
+    Promise.allSettled(
+      toSync.map((position) =>
+        axios.patch(`${API_URL}/positions/${position.id}/trailing-stop`, {
+          trailing_stop_active: true,
+          trailing_stop_percent: position.trailing_stop_percent,
+          current_price: priceInEur(quotes[position.id]),
+        })
+      )
+    ).then(() => loadPositions());
+  }, [quotes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fire trailing-stop email notification (once per position), in EUR.
   useEffect(() => {
@@ -172,13 +202,47 @@ const Dashboard: React.FC = () => {
     catch (err: any) { alert(err.response?.data?.message || 'Provider konnte nicht aktualisiert werden.'); }
   };
 
-  const handleToggleTrailingStop = async (id: number, current: boolean) => {
-    try { await axios.patch(`${API_URL}/positions/${id}/trailing-stop`, { trailing_stop_active: !current }); loadPositions(); }
+  const handleTrailingStopPercentChange = async (position: Position, trailingStopPercent: number) => {
+    const currentPrice = priceInEur(quotes[position.id] ?? null);
+    if (position.trailing_stop_active && currentPrice == null) {
+      alert('Trailing Stop kann ohne aktuellen Kurs nicht aktualisiert werden.');
+      return;
+    }
+    try {
+      await axios.patch(`${API_URL}/positions/${position.id}/trailing-stop`, {
+        trailing_stop_active: position.trailing_stop_active,
+        trailing_stop_percent: trailingStopPercent,
+        current_price: currentPrice ?? undefined,
+      });
+      loadPositions();
+    }
+    catch (err: any) { alert(err.response?.data?.message || 'Trailing Stop Prozent konnte nicht aktualisiert werden.'); }
+  };
+
+  const handleToggleTrailingStop = async (position: Position) => {
+    const currentPrice = priceInEur(quotes[position.id] ?? null);
+    const trailingStopPercent = position.trailing_stop_percent ?? trailingStopOptions[trailingStopOptions.length - 1];
+    if (!position.trailing_stop_active && currentPrice == null) {
+      alert('Trailing Stop kann ohne aktuellen Kurs nicht aktiviert werden.');
+      return;
+    }
+    try {
+      await axios.patch(`${API_URL}/positions/${position.id}/trailing-stop`, {
+        trailing_stop_active: !position.trailing_stop_active,
+        trailing_stop_percent: trailingStopPercent,
+        current_price: currentPrice ?? undefined,
+      });
+      loadPositions();
+    }
     catch (err: any) { alert(err.response?.data?.message || 'Trailing Stop konnte nicht aktualisiert werden.'); }
   };
 
-  const headers = ['Kaufdatum', 'Ticker', 'Name', 'Menge', 'Kurs', 'Kaufpreis', 'Akt. Kurs', '+/−', 'Erlös', 'Netto', 'Rendite', 'IRR p.a.', 'Quelle', ''];
+  const headers = ['Kaufdatum', 'Ticker', 'Name', 'Menge', 'Kurs', 'Kaufpreis', 'Akt. Kurs', '+/−', 'Erlös', 'Netto', 'Rendite', ...(showIrr ? ['IRR p.a.'] : []), 'Quelle', ''];
   const rightCols = new Set(['Menge', 'Kurs', 'Kaufpreis', 'Akt. Kurs', '+/−', 'Erlös', 'Netto', 'Rendite', 'IRR p.a.']);
+  const separatorCellSx = {
+    borderRight: '3px solid',
+    borderRightColor: 'divider',
+  } as const;
   const gainColor = muiTheme.palette.mode === 'dark' ? '#81c784' : '#2e7d32';
   const lossColor = muiTheme.palette.mode === 'dark' ? '#e57373' : '#c62828';
   const fmtPct = (v: number | null | undefined) => `${Number(v || 0).toFixed(2).replace(/\.?0+$/, '')} %`;
@@ -255,6 +319,10 @@ const Dashboard: React.FC = () => {
                 control={<Switch checked={showEur} onChange={(e) => setShowEur(e.target.checked)} size="small" />}
                 label={<Typography variant="body2">Werte in €</Typography>}
               />
+              <FormControlLabel
+                control={<Switch checked={showIrr} onChange={(e) => setShowIrr(e.target.checked)} size="small" />}
+                label={<Typography variant="body2">IRR p.a.</Typography>}
+              />
               <Button size="small" startIcon={<RefreshIcon />} onClick={() => loadQuotes(positions)}>
                 Aktualisieren
               </Button>
@@ -286,7 +354,7 @@ const Dashboard: React.FC = () => {
                 <TableHead>
                   <TableRow>
                     {headers.map((h) => (
-                      <TableCell key={h} align={rightCols.has(h) ? 'right' : 'left'}>{h}</TableCell>
+                      <TableCell key={h} align={rightCols.has(h) ? 'right' : 'left'} sx={h === 'Kaufpreis' || h === 'Erlös' ? separatorCellSx : undefined}>{h}</TableCell>
                     ))}
                   </TableRow>
                 </TableHead>
@@ -351,7 +419,16 @@ const Dashboard: React.FC = () => {
 
                     const tsActivation = targetPrice(0.01);
                     const tsActive = currentPrice !== null && tsActivation !== null && currentPrice >= tsActivation;
-                    const stopBase = tsActive ? currentPrice! : tsActivation;
+                    const trailingStops = buildTrailingStopLevels(tsActivation, trailingStopOptions);
+                    const trailingStopPercent = position.trailing_stop_percent ?? trailingStopOptions[trailingStopOptions.length - 1];
+                    const trailingActivationPrice = getTrailingStopActivationPrice(tsActivation, trailingStopPercent);
+                    const trailingHighPrice = position.trailing_stop_active
+                      ? (currentPrice === null
+                        ? (position.highest_price ?? null)
+                        : Math.max(position.highest_price ?? currentPrice, currentPrice))
+                      : null;
+                    const trailingStopPrice = getEffectiveTrailingStopPrice(trailingHighPrice, trailingStopPercent, tsActivation);
+                    const trailingStopTriggered = currentPrice !== null && trailingStopPrice !== null && currentPrice <= trailingStopPrice;
 
                     return (
                       <React.Fragment key={position.id}>
@@ -366,13 +443,13 @@ const Dashboard: React.FC = () => {
                           <TableCell>{position.name}</TableCell>
                           <TableCell align="right">{position.quantity}</TableCell>
                           <TableCell align="right">{formatAmount(toNative(kurs), kurs, nativeCurrency, showEur)}</TableCell>
-                          <TableCell align="right">{formatAmount(toNative(acquisitionCost), acquisitionCost, nativeCurrency, showEur)}</TableCell>
-                          <TableCell align="right">{formatAmount(quote?.price ?? null, currentPrice, nativeCurrency, showEur)}</TableCell>
+                          <TableCell align="right" sx={separatorCellSx}>{formatAmount(toNative(acquisitionCost), acquisitionCost, nativeCurrency, showEur)}</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>{formatAmount(quote?.price ?? null, currentPrice, nativeCurrency, showEur)}</TableCell>
                           <TableCell align="right" sx={{ color: pctColor }}>{pctDisplay}</TableCell>
-                          <TableCell align="right">{formatAmount(toNative(netProceeds), netProceeds, nativeCurrency, showEur)}</TableCell>
+                          <TableCell align="right" sx={separatorCellSx}>{formatAmount(toNative(netProceeds), netProceeds, nativeCurrency, showEur)}</TableCell>
                           <TableCell align="right" sx={{ color: netColor }}>{formatAmount(toNative(netProfit), netProfit, nativeCurrency, showEur, 2, true)}</TableCell>
                           <TableCell align="right" sx={{ color: netColor }}>{retDisplay}</TableCell>
-                          <TableCell align="right" sx={{ color: irrColor }}>{irrDisplay}</TableCell>
+                          {showIrr && <TableCell align="right" sx={{ color: irrColor }}>{irrDisplay}</TableCell>}
                           <TableCell onClick={(e) => e.stopPropagation()}>
                             <Select
                               native
@@ -387,8 +464,19 @@ const Dashboard: React.FC = () => {
                             </Select>
                           </TableCell>
                           <TableCell onClick={(e) => e.stopPropagation()} sx={{ whiteSpace: 'nowrap' }}>
+                            <Select
+                              native
+                              variant="standard"
+                              value={String(position.trailing_stop_percent ?? trailingStopPercent)}
+                              onChange={(e) => handleTrailingStopPercentChange(position, Number(e.target.value))}
+                              sx={{ fontSize: '0.72rem', minWidth: 64, mr: 0.75 }}
+                            >
+                              {trailingStopOptions.map((option) => (
+                                <option key={option} value={option}>{option * 100}%</option>
+                              ))}
+                            </Select>
                             <Tooltip title={position.trailing_stop_active ? 'Trailing Stop aktiv' : 'Trailing Stop inaktiv'}>
-                              <IconButton size="small" color={position.trailing_stop_active ? 'warning' : 'default'} onClick={() => handleToggleTrailingStop(position.id, position.trailing_stop_active)}>
+                              <IconButton size="small" color={position.trailing_stop_active ? 'warning' : 'default'} onClick={() => handleToggleTrailingStop(position)}>
                                 <FlagIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
@@ -400,7 +488,7 @@ const Dashboard: React.FC = () => {
                           </TableCell>
                         </TableRow>
                         <TableRow sx={{ bgcolor: rowBg }} onClick={() => setSelectedPosition(position)}>
-                          <TableCell colSpan={14} sx={{ pt: 0, pb: '6px', borderTop: 'none', fontSize: '0.72rem', color: 'text.disabled', cursor: 'pointer' }}>
+                          <TableCell colSpan={showIrr ? 14 : 13} sx={{ pt: 0, pb: '6px', borderTop: 'none', fontSize: '0.72rem', color: 'text.disabled', cursor: 'pointer' }}>
                             <span className="fee-group">
                               <span className="fee-label">Kauf</span>
                               {formatAmount(toNative(position.purchase_fee_fixed), position.purchase_fee_fixed, nativeCurrency, showEur)} fix · {fmtPct(position.purchase_fee_percent)} · {formatAmount(toNative(position.purchase_fee), position.purchase_fee, nativeCurrency, showEur)} ges.
@@ -434,22 +522,36 @@ const Dashboard: React.FC = () => {
                                     </React.Fragment>
                                   ) : null;
                                 })}
-                                {tsActivation !== null && stopBase !== null && (
+                                {tsActivation !== null && trailingStops.length > 0 && (
                                   <>
                                     <span className="fee-sep">|</span>
                                     <span className={`fee-group${tsActive ? ' fee-achieved' : ''}`}>
                                       <span className="fee-label">TS ab</span>
                                       {formatAmount(toNative(tsActivation), tsActivation, nativeCurrency, showEur)}
                                     </span>
-                                    {([0.08, 0.10, 0.12, 0.15] as const).map((drop, i) => (
+                                    {trailingStops.map(({ drop, activationPrice }, i) => (
                                       <React.Fragment key={drop}>
                                         <span className="fee-sep">{i === 0 ? '→' : '·'}</span>
-                                        <span className={`fee-group${tsActive ? ' fee-ts-stop' : ''}`}>
-                                          <span className="fee-label">{drop * 100}%</span>
-                                          {formatAmount(toNative(stopBase * (1 - drop)), stopBase * (1 - drop), nativeCurrency, showEur)}
+                                        <span className={`fee-group${currentPrice !== null && currentPrice >= activationPrice ? ' fee-ts-stop' : ''}`}>
+                                          <span className="fee-label">{drop * 100}% ab</span>
+                                          {formatAmount(toNative(activationPrice), activationPrice, nativeCurrency, showEur)}
                                         </span>
                                       </React.Fragment>
                                     ))}
+                                    {position.trailing_stop_active && trailingActivationPrice !== null && trailingStopPrice !== null && trailingHighPrice !== null && (
+                                      <>
+                                        <span className="fee-sep">|</span>
+                                        <span className={`fee-group${trailingStopTriggered ? ' fee-ts-stop' : ' fee-achieved'}`}>
+                                          <span className="fee-label">TS live {trailingStopPercent * 100}%</span>
+                                          {formatAmount(toNative(trailingStopPrice), trailingStopPrice, nativeCurrency, showEur)}
+                                        </span>
+                                        <span className="fee-sep">·</span>
+                                        <span className="fee-group">
+                                          <span className="fee-label">Hoch</span>
+                                          {formatAmount(toNative(trailingHighPrice), trailingHighPrice, nativeCurrency, showEur)}
+                                        </span>
+                                      </>
+                                    )}
                                   </>
                                 )}
                               </>

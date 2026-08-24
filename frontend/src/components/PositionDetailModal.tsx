@@ -9,8 +9,10 @@ import CloseIcon from '@mui/icons-material/Close';
 import DeleteIcon from '@mui/icons-material/Delete';
 import type { Position, StockDetail, Quote, Transaction, TransactionType } from '../types';
 import { positionMetrics } from '../utils/metrics';
-import { buildValueSeries } from '../utils/portfolio';
+import { buildTrailingStopLevels, buildValueSeries, getEffectiveTrailingStopPrice, getTrailingStopActivationPrice } from '../utils/portfolio';
 import WindowedValueChart from './WindowedValueChart';
+
+const trailingStopOptions = [0.08, 0.10, 0.12, 0.15] as const;
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:3001/api';
 
@@ -170,19 +172,22 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
   const pct = currentPrice !== null && kurs > 0 ? ((currentPrice - kurs) / kurs) * 100 : null;
   const tsActivation = targetPrice(0.01);
   const tsActive = currentPrice !== null && tsActivation !== null && currentPrice >= tsActivation;
-  const stopBase: number | null = tsActive ? currentPrice : tsActivation;
+  const stops = buildTrailingStopLevels(tsActivation, trailingStopOptions);
+  const selectedTrailingStopPercent = position.trailing_stop_percent ?? null;
+  const selectedActivationPrice = getTrailingStopActivationPrice(tsActivation, selectedTrailingStopPercent);
+  const trailingHighPrice = position.trailing_stop_active
+    ? (currentPrice === null
+      ? (position.highest_price ?? null)
+      : Math.max(position.highest_price ?? currentPrice, currentPrice))
+    : null;
+  const liveTrailingStop = getEffectiveTrailingStopPrice(trailingHighPrice, selectedTrailingStopPercent, tsActivation);
+  const trailingStopTriggered = currentPrice !== null && liveTrailingStop !== null && currentPrice <= liveTrailingStop;
 
   const targets = [
     { label: 'Break-even', price: breakEvenPrice },
     { label: '+1 %', price: targetPrice(0.01) },
     { label: '+5 %', price: targetPrice(0.05) },
     { label: '+10 %', price: targetPrice(0.1) },
-  ];
-  const stops = stopBase === null ? [] : [
-    { label: 'Stopp 8 %', price: stopBase * 0.92 },
-    { label: 'Stopp 10 %', price: stopBase * 0.9 },
-    { label: 'Stopp 12 %', price: stopBase * 0.88 },
-    { label: 'Stopp 15 %', price: stopBase * 0.85 },
   ];
 
   const d = detail;
@@ -314,18 +319,33 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
                 <Typography variant="body2">Aktivierung ab <strong>{fmtEur(tsActivation)}</strong></Typography>
                 <Chip label={tsActive ? '✓ aktiv' : 'noch nicht aktiv'} size="small" color={tsActive ? 'warning' : 'default'} />
               </Box>
-              {tsActive && <Typography variant="caption" color="text.secondary" display="block" mb={1}>Stoppkurse basieren auf aktuellem Kurs {fmtEur(currentPrice)}</Typography>}
+              {position.trailing_stop_active && selectedTrailingStopPercent !== null && selectedActivationPrice !== null && (
+                <Box display="flex" flexWrap="wrap" gap={2} mb={1.5}>
+                  <Typography variant="body2">Gewählt: <strong>{fmt(selectedTrailingStopPercent * 100)} %</strong></Typography>
+                  <Typography variant="body2">Aktiv ab <strong>{fmtEur(selectedActivationPrice)}</strong></Typography>
+                  {trailingHighPrice !== null && <Typography variant="body2">Hoch seit Aktivierung: <strong>{fmtEur(trailingHighPrice)}</strong></Typography>}
+                  {liveTrailingStop !== null && <Typography variant="body2">Live-Stop: <strong>{fmtEur(liveTrailingStop)}</strong></Typography>}
+                  {trailingStopTriggered && <Chip label="Stop erreicht" size="small" color="error" />}
+                </Box>
+              )}
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Jeder Abstand braucht einen eigenen Mindestkurs, damit der Stop selbst nie unter die Netto-+1%-Schwelle fällt.
+              </Typography>
               <Box display="grid" gridTemplateColumns="repeat(4, 1fr)" gap={1.5}>
-                {stops.map(({ label, price }) => (
-                  <Paper key={label} variant="outlined"
-                    sx={{ p: 1.5, textAlign: 'center', borderColor: tsActive ? 'warning.main' : 'divider', bgcolor: tsActive ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
-                    <Typography variant="caption" color="text.secondary">{label}</Typography>
-                    <Typography variant="body2" fontWeight={700}>{fmtEur(price)}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {tsActive && currentPrice !== null ? `Abstand ${fmtEur(currentPrice - price)}` : ''}
-                    </Typography>
+                {stops.map(({ drop, activationPrice }) => {
+                  const reached = currentPrice !== null && currentPrice >= activationPrice;
+                  const distDisplay = currentPrice === null
+                    ? ''
+                    : reached ? '✓ möglich' : `noch ${fmtEur(activationPrice - currentPrice)}`;
+
+                  return (
+                  <Paper key={drop} variant="outlined"
+                    sx={{ p: 1.5, textAlign: 'center', borderColor: reached ? 'warning.main' : 'divider', bgcolor: reached ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
+                    <Typography variant="caption" color="text.secondary">{drop * 100} % ab</Typography>
+                    <Typography variant="body2" fontWeight={700}>{fmtEur(activationPrice)}</Typography>
+                    <Typography variant="caption" color={reached ? 'warning.main' : 'text.secondary'}>{distDisplay}</Typography>
                   </Paper>
-                ))}
+                );})}
               </Box>
             </Box>
           </Section>

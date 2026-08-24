@@ -100,10 +100,17 @@ public:
         PARAM(oatpp::Int32, userId))
 
   QUERY(setTrailingStop,
-        "UPDATE positions SET trailing_stop_active = :active WHERE id = :id AND user_id = :userId",
+        "UPDATE positions SET trailing_stop_active = :active, "
+        "trailing_stop_percent = CAST(:trailingStopPercent AS numeric), "
+        "highest_price = CAST(:highestPrice AS numeric), "
+        "ts_notification_sent = :notificationSent "
+        "WHERE id = :id AND user_id = :userId",
         PARAM(oatpp::Int32, id),
         PARAM(oatpp::Int32, userId),
-        PARAM(oatpp::Boolean, active))
+        PARAM(oatpp::Boolean, active),
+        PARAM(oatpp::Float64, trailingStopPercent),
+        PARAM(oatpp::Float64, highestPrice),
+        PARAM(oatpp::Boolean, notificationSent))
 
   QUERY(setNotificationSent,
         "UPDATE positions SET ts_notification_sent = TRUE WHERE id = :id AND user_id = :userId",

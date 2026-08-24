@@ -147,6 +147,8 @@ class TransactionResponseDto : public oatpp::DTO {
 class TrailingStopRequestDto : public oatpp::DTO {
   DTO_INIT(TrailingStopRequestDto, DTO)
   DTO_FIELD(Boolean, trailing_stop_active);
+  DTO_FIELD(Float64, trailing_stop_percent, "trailing_stop_percent");
+  DTO_FIELD(Float64, current_price, "current_price");
 };
 
 class NotifyTrailingStopRequestDto : public oatpp::DTO {

@@ -11,6 +11,7 @@
 #include "../utils/CorsUtils.hpp"
 #include "../utils/EmailUtils.hpp"
 #include "../utils/JwtUtils.hpp"
+#include <algorithm>
 #include <memory>
 #include <cstdlib>
 #include <string>
@@ -152,8 +153,77 @@ public:
     auto authError = authenticate(request, userId, userEmail);
     if (authError) return authError;
 
-    bool active = body->trailing_stop_active ? *body->trailing_stop_active : false;
-    auto result = m_positionRepository->setTrailingStop(id, oatpp::Int32(userId), oatpp::Boolean(active));
+    auto posResult = m_positionRepository->findById(id, oatpp::Int32(userId));
+    if (!posResult->isSuccess()) {
+      return errorResponse(Status::CODE_404, "Position not found");
+    }
+    auto rows = posResult->fetch<oatpp::Vector<oatpp::Object<PositionDto>>>();
+    if (rows->empty()) {
+      return errorResponse(Status::CODE_404, "Position not found");
+    }
+
+    auto pos = rows[0];
+    const bool wasActive = pos->trailing_stop_active && *pos->trailing_stop_active;
+    const bool active = body->trailing_stop_active ? *body->trailing_stop_active : wasActive;
+
+    oatpp::Float64 trailingStopPercent = pos->trailing_stop_percent;
+    if (body->trailing_stop_percent) {
+      double normalizedPercent = *body->trailing_stop_percent;
+      if (normalizedPercent >= 1.0) normalizedPercent /= 100.0;
+      trailingStopPercent = oatpp::Float64(normalizedPercent);
+    }
+
+    oatpp::Float64 highestPrice = pos->highest_price;
+    bool notificationSent = pos->ts_notification_sent && *pos->ts_notification_sent;
+
+    if (active) {
+      if (!trailingStopPercent || *trailingStopPercent <= 0.0 || *trailingStopPercent >= 1.0) {
+        return errorResponse(Status::CODE_400, "A trailing_stop_percent between 0 and 1 is required");
+      }
+      if (!body->current_price || *body->current_price <= 0.0) {
+        return errorResponse(Status::CODE_400, "current_price is required to activate or update trailing stop");
+      }
+
+      const double qty = pos->quantity ? *pos->quantity : 0.0;
+      const double purchaseCost = pos->purchase_cost ? *pos->purchase_cost : 0.0;
+      const double purchaseFee = pos->purchase_fee ? *pos->purchase_fee : 0.0;
+      const double sellFeeFixed = pos->sell_fee_fixed ? *pos->sell_fee_fixed : 0.0;
+      const double sellFeePercent = pos->sell_fee_percent ? *pos->sell_fee_percent : 0.0;
+      const double taxRate = pos->tax_rate ? *pos->tax_rate : 26.375;
+      const double acquisitionCost = purchaseCost + purchaseFee;
+      const double sellFeePercentDec = sellFeePercent / 100.0;
+      const double taxRateDec = taxRate / 100.0;
+      const double sellDenom = qty * (1.0 - sellFeePercentDec);
+      if (sellDenom <= 0.0 || taxRateDec >= 1.0) {
+        return errorResponse(Status::CODE_400, "Trailing stop cannot be calculated for this position");
+      }
+
+      const double minProfitPrice = (acquisitionCost * (1.0 + 0.01 - taxRateDec) / (1.0 - taxRateDec) + sellFeeFixed) / sellDenom;
+      const double activationPrice = minProfitPrice / (1.0 - *trailingStopPercent);
+      const double currentPrice = *body->current_price;
+      const double candidateHigh = highestPrice && *highestPrice > 0.0
+        ? std::max(*highestPrice, currentPrice)
+        : currentPrice;
+
+      const bool mustValidateActivation = !wasActive || body->trailing_stop_percent;
+      if (mustValidateActivation && candidateHigh < activationPrice) {
+        return errorResponse(Status::CODE_400, "Current price is below the required activation level for this trailing stop percent");
+      }
+
+      highestPrice = oatpp::Float64(candidateHigh);
+    } else {
+      highestPrice = oatpp::Float64();
+      notificationSent = false;
+    }
+
+    auto result = m_positionRepository->setTrailingStop(
+      id,
+      oatpp::Int32(userId),
+      oatpp::Boolean(active),
+      trailingStopPercent,
+      highestPrice,
+      oatpp::Boolean(notificationSent)
+    );
     if (!result->isSuccess()) {
       return errorResponse(Status::CODE_400, "Failed to update trailing stop");
     }
@@ -252,6 +322,9 @@ public:
       if (sdenom > 0 && trd < 1.0) {
         tsAct = (acq * (1.0 + 0.01 - trd) / (1.0 - trd) + sfFixed) / sdenom;
       }
+      const auto tsActivationForDrop = [&](double drop) {
+        return tsAct / (1.0 - drop);
+      };
 
       char buf[512];
       snprintf(buf, sizeof(buf),
@@ -259,17 +332,20 @@ public:
         "der Trailing Stop fuer %s (%s) wurde erreicht!\n\n"
         "Aktueller Kurs:       %.2f EUR\n"
         "TS-Aktivierung ab:    %.2f EUR\n\n"
-        "Empfohlene Stoppkurse (vom aktuellen Kurs):\n"
-        "   8%%  Stopp: %.2f EUR\n"
-        "  10%%  Stopp: %.2f EUR\n"
-        "  12%%  Stopp: %.2f EUR\n\n"
+        "Erforderlicher Kurs je Trailing-Stop-Abstand\n"
+        "(damit der Stop mindestens +1%% netto absichert):\n"
+        "   8%%  ab: %.2f EUR\n"
+        "  10%%  ab: %.2f EUR\n"
+        "  12%%  ab: %.2f EUR\n"
+        "  15%%  ab: %.2f EUR\n\n"
         "Bitte Trailing Stop jetzt setzen!\n\n"
         "-- GiveMeTheMoney\n",
         ticker.c_str(), name.c_str(),
         currentPrice, tsAct,
-        currentPrice * 0.92,
-        currentPrice * 0.90,
-        currentPrice * 0.88
+        tsActivationForDrop(0.08),
+        tsActivationForDrop(0.10),
+        tsActivationForDrop(0.12),
+        tsActivationForDrop(0.15)
       );
 
       std::string fromAddr = smtpUser;

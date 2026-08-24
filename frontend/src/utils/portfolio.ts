@@ -5,6 +5,30 @@ export interface SeriesPoint {
   value: number;  // portfolio value in EUR
 }
 
+export interface TrailingStopLevel {
+  drop: number;
+  activationPrice: number;
+}
+
+export const getTrailingStopActivationPrice = (
+  minimumPrice: number | null,
+  drop: number | null | undefined,
+): number | null => {
+  if (minimumPrice === null || drop == null || drop <= 0 || drop >= 1) return null;
+  return minimumPrice / (1 - drop);
+};
+
+export const getEffectiveTrailingStopPrice = (
+  highestPrice: number | null,
+  drop: number | null | undefined,
+  minimumPrice: number | null,
+): number | null => {
+  if (minimumPrice === null || drop == null || drop <= 0 || drop >= 1) return null;
+  const activationPrice = getTrailingStopActivationPrice(minimumPrice, drop);
+  if (highestPrice === null || activationPrice === null || highestPrice < activationPrice) return null;
+  return Math.max(highestPrice * (1 - drop), minimumPrice);
+};
+
 interface PosHistory {
   currency: string;
   points: HistoryPoint[]; // ascending by date
@@ -74,4 +98,16 @@ export const buildValueSeries = (
     series.push({ date: iso, value });
   }
   return series;
+};
+
+export const buildTrailingStopLevels = (
+  minimumPrice: number | null,
+  drops: readonly number[],
+): TrailingStopLevel[] => {
+  if (minimumPrice === null) return [];
+
+  return drops.map((drop) => ({
+    drop,
+    activationPrice: minimumPrice / (1 - drop),
+  }));
 };
