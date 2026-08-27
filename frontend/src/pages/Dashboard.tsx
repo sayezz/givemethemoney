@@ -23,7 +23,7 @@ import PortfolioAnalysis from '../components/PortfolioAnalysis';
 import BrokerSettings from '../components/BrokerSettings';
 import { normalizeQuote, formatAmount } from '../utils/currency';
 import { positionMetrics } from '../utils/metrics';
-import { buildTrailingStopLevels, getEffectiveTrailingStopPrice, getTrailingStopActivationPrice } from '../utils/portfolio';
+import { buildTrailingStopLevels, getTrailingStopActivationPrice, getTrailingStopStatus } from '../utils/portfolio';
 import type { Position, Quote, Transaction } from '../types';
 import './Dashboard.css';
 
@@ -144,22 +144,28 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => {
     if (positions.length === 0 || Object.keys(quotes).length === 0) return;
-    const toSync = positions.filter((position) => {
-      if (!position.trailing_stop_active || position.trailing_stop_percent == null) return false;
+    const toSync = positions.flatMap((position) => {
+      if (!position.trailing_stop_active || position.trailing_stop_percent == null) return [];
       const price = priceInEur(quotes[position.id]);
-      if (price == null) return false;
-      return position.highest_price == null || price > position.highest_price;
+      if (price == null) return [];
+      if (position.highest_price != null && price <= position.highest_price) return [];
+      return [{ id: position.id, highestPrice: price }];
     });
     if (toSync.length === 0) return;
     Promise.allSettled(
       toSync.map((position) =>
         axios.patch(`${API_URL}/positions/${position.id}/trailing-stop`, {
           trailing_stop_active: true,
-          trailing_stop_percent: position.trailing_stop_percent,
-          current_price: priceInEur(quotes[position.id]),
+          trailing_stop_percent: positions.find((p) => p.id === position.id)?.trailing_stop_percent,
+          current_price: position.highestPrice,
         })
       )
-    ).then(() => loadPositions());
+    ).then(() => {
+      setPositions((prev) => prev.map((position) => {
+        const synced = toSync.find((item) => item.id === position.id);
+        return synced ? { ...position, highest_price: synced.highestPrice } : position;
+      }));
+    });
   }, [quotes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fire trailing-stop email notification (once per position), in EUR.
@@ -173,7 +179,7 @@ const Dashboard: React.FC = () => {
       const acq = p.purchase_cost + (p.purchase_fee || 0);
       const sfpd = (p.sell_fee_percent || 0) / 100;
       const sff = p.sell_fee_fixed || 0;
-      const trd = (p.tax_rate || 26.375) / 100;
+      const trd = (p.tax_rate || 26) / 100;
       const sd = p.quantity * (1 - sfpd);
       if (sd <= 0 || trd >= 1) return false;
       const tsAct = (acq * (1 + 0.01 - trd) / (1 - trd) + sff) / sd;
@@ -427,8 +433,7 @@ const Dashboard: React.FC = () => {
                         ? (position.highest_price ?? null)
                         : Math.max(position.highest_price ?? currentPrice, currentPrice))
                       : null;
-                    const trailingStopPrice = getEffectiveTrailingStopPrice(trailingHighPrice, trailingStopPercent, tsActivation);
-                    const trailingStopTriggered = currentPrice !== null && trailingStopPrice !== null && currentPrice <= trailingStopPrice;
+                    const trailingStopStatus = getTrailingStopStatus(trailingHighPrice, trailingStopPercent, tsActivation, currentPrice);
 
                     return (
                       <React.Fragment key={position.id}>
@@ -471,9 +476,18 @@ const Dashboard: React.FC = () => {
                               onChange={(e) => handleTrailingStopPercentChange(position, Number(e.target.value))}
                               sx={{ fontSize: '0.72rem', minWidth: 64, mr: 0.75 }}
                             >
-                              {trailingStopOptions.map((option) => (
-                                <option key={option} value={option}>{option * 100}%</option>
-                              ))}
+                              {trailingStopOptions.map((option) => {
+                                const optionActivation = getTrailingStopActivationPrice(tsActivation, option);
+                                const blocked = optionActivation !== null
+                                  && currentPrice !== null
+                                  && currentPrice < optionActivation
+                                  && option !== (position.trailing_stop_percent ?? trailingStopPercent);
+                                return (
+                                  <option key={option} value={option} disabled={blocked}>
+                                    {option * 100}%{blocked ? ' – ab ' + formatAmount(toNative(optionActivation), optionActivation, nativeCurrency, showEur) : ''}
+                                  </option>
+                                );
+                              })}
                             </Select>
                             <Tooltip title={position.trailing_stop_active ? 'Trailing Stop aktiv' : 'Trailing Stop inaktiv'}>
                               <IconButton size="small" color={position.trailing_stop_active ? 'warning' : 'default'} onClick={() => handleToggleTrailingStop(position)}>
@@ -529,26 +543,56 @@ const Dashboard: React.FC = () => {
                                       <span className="fee-label">TS ab</span>
                                       {formatAmount(toNative(tsActivation), tsActivation, nativeCurrency, showEur)}
                                     </span>
-                                    {trailingStops.map(({ drop, activationPrice }, i) => (
-                                      <React.Fragment key={drop}>
-                                        <span className="fee-sep">{i === 0 ? '→' : '·'}</span>
-                                        <span className={`fee-group${currentPrice !== null && currentPrice >= activationPrice ? ' fee-ts-stop' : ''}`}>
-                                          <span className="fee-label">{drop * 100}% ab</span>
-                                          {formatAmount(toNative(activationPrice), activationPrice, nativeCurrency, showEur)}
-                                        </span>
-                                      </React.Fragment>
-                                    ))}
-                                    {position.trailing_stop_active && trailingActivationPrice !== null && trailingStopPrice !== null && trailingHighPrice !== null && (
+                                    {trailingStops.map(({ drop, activationPrice }, i) => {
+                                      // Usable only if a drop of `drop` off today's price still
+                                      // lands above the net +1 % mark — otherwise the stop would
+                                      // sit in the loss zone.
+                                      const usable = currentPrice !== null && currentPrice >= activationPrice;
+                                      const stopNow = currentPrice === null ? null : currentPrice * (1 - drop);
+                                      return (
+                                        <React.Fragment key={drop}>
+                                          <span className="fee-sep">{i === 0 ? '→' : '·'}</span>
+                                          <span className={`fee-group${usable ? ' fee-ts-stop' : ' fee-ts-blocked'}`}>
+                                            <span className="fee-label">{drop * 100}%</span>
+                                            {usable && stopNow !== null
+                                              ? <>Stop {formatAmount(toNative(stopNow), stopNow, nativeCurrency, showEur)}</>
+                                              : <>ab {formatAmount(toNative(activationPrice), activationPrice, nativeCurrency, showEur)}</>}
+                                          </span>
+                                        </React.Fragment>
+                                      );
+                                    })}
+                                    {position.trailing_stop_active && trailingStopStatus !== null && (
                                       <>
                                         <span className="fee-sep">|</span>
-                                        <span className={`fee-group${trailingStopTriggered ? ' fee-ts-stop' : ' fee-achieved'}`}>
-                                          <span className="fee-label">TS live {trailingStopPercent * 100}%</span>
-                                          {formatAmount(toNative(trailingStopPrice), trailingStopPrice, nativeCurrency, showEur)}
+                                        <span className="fee-group fee-ts-stop">
+                                          <span className="fee-label">Stop {trailingStopPercent * 100}%</span>
+                                          {formatAmount(toNative(trailingStopStatus.stopPrice), trailingStopStatus.stopPrice, nativeCurrency, showEur)}
+                                          {trailingStopStatus.atFloor ? ' (Mindestkurs)' : ''}
                                         </span>
                                         <span className="fee-sep">·</span>
                                         <span className="fee-group">
                                           <span className="fee-label">Hoch</span>
-                                          {formatAmount(toNative(trailingHighPrice), trailingHighPrice, nativeCurrency, showEur)}
+                                          {formatAmount(toNative(trailingStopStatus.highPrice), trailingStopStatus.highPrice, nativeCurrency, showEur)}
+                                        </span>
+                                        {trailingStopStatus.distance !== null && trailingStopStatus.distancePercent !== null && (
+                                          <>
+                                            <span className="fee-sep">·</span>
+                                            <span className={`fee-group${trailingStopStatus.triggered ? ' fee-ts-triggered' : ''}`}>
+                                              <span className="fee-label">Abstand</span>
+                                              {trailingStopStatus.triggered
+                                                ? 'Stop erreicht'
+                                                : `${(trailingStopStatus.distancePercent * 100).toFixed(2)} % · ${formatAmount(toNative(trailingStopStatus.distance), trailingStopStatus.distance, nativeCurrency, showEur)}`}
+                                            </span>
+                                          </>
+                                        )}
+                                      </>
+                                    )}
+                                    {position.trailing_stop_active && trailingStopStatus === null && trailingActivationPrice !== null && (
+                                      <>
+                                        <span className="fee-sep">|</span>
+                                        <span className="fee-group">
+                                          <span className="fee-label">Stop {trailingStopPercent * 100}%</span>
+                                          greift ab {formatAmount(toNative(trailingActivationPrice), trailingActivationPrice, nativeCurrency, showEur)}
                                         </span>
                                       </>
                                     )}

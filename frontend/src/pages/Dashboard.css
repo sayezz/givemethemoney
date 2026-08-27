@@ -362,6 +362,18 @@
   color: #2e7d32;
 }
 
+.fee-ts-blocked {
+  opacity: 0.45;
+}
+
+.fee-ts-triggered {
+  color: #c62828;
+  font-weight: 600;
+}
+.fee-ts-triggered .fee-label {
+  color: #c62828;
+}
+
 .fee-sep {
   margin: 0 10px;
   color: rgba(128, 128, 128, 0.6);

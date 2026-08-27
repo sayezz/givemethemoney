@@ -10,6 +10,19 @@ export interface TrailingStopLevel {
   activationPrice: number;
 }
 
+export interface TrailingStopStatus {
+  drop: number;
+  highPrice: number;
+  stopPrice: number;
+  /** Absolute room left from the current price down to the stop. */
+  distance: number | null;
+  /** Same room as a share of the current price (0.12 = 12 %). */
+  distancePercent: number | null;
+  triggered: boolean;
+  /** Stop rests on the net +1 % floor instead of highPrice * (1 - drop). */
+  atFloor: boolean;
+}
+
 export const getTrailingStopActivationPrice = (
   minimumPrice: number | null,
   drop: number | null | undefined,
@@ -27,6 +40,31 @@ export const getEffectiveTrailingStopPrice = (
   const activationPrice = getTrailingStopActivationPrice(minimumPrice, drop);
   if (highestPrice === null || activationPrice === null || highestPrice < activationPrice) return null;
   return Math.max(highestPrice * (1 - drop), minimumPrice);
+};
+
+// Live state of a trailing stop that is already running: where the stop sits
+// today (it trails the high, never below the +1 % floor) and how far the
+// current price still is from it.
+export const getTrailingStopStatus = (
+  highestPrice: number | null,
+  drop: number | null | undefined,
+  minimumPrice: number | null,
+  currentPrice: number | null,
+): TrailingStopStatus | null => {
+  const stopPrice = getEffectiveTrailingStopPrice(highestPrice, drop, minimumPrice);
+  if (stopPrice === null || highestPrice === null || drop == null) return null;
+
+  const distance = currentPrice === null ? null : currentPrice - stopPrice;
+  return {
+    drop,
+    highPrice: highestPrice,
+    stopPrice,
+    distance,
+    distancePercent:
+      distance === null || currentPrice === null || currentPrice <= 0 ? null : distance / currentPrice,
+    triggered: currentPrice !== null && currentPrice <= stopPrice,
+    atFloor: minimumPrice !== null && highestPrice * (1 - drop) <= minimumPrice,
+  };
 };
 
 interface PosHistory {

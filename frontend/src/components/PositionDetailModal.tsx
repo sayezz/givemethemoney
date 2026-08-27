@@ -9,7 +9,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import DeleteIcon from '@mui/icons-material/Delete';
 import type { Position, StockDetail, Quote, Transaction, TransactionType } from '../types';
 import { positionMetrics } from '../utils/metrics';
-import { buildTrailingStopLevels, buildValueSeries, getEffectiveTrailingStopPrice, getTrailingStopActivationPrice } from '../utils/portfolio';
+import { buildTrailingStopLevels, buildValueSeries, getTrailingStopActivationPrice, getTrailingStopStatus } from '../utils/portfolio';
 import WindowedValueChart from './WindowedValueChart';
 
 const trailingStopOptions = [0.08, 0.10, 0.12, 0.15] as const;
@@ -180,8 +180,7 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
       ? (position.highest_price ?? null)
       : Math.max(position.highest_price ?? currentPrice, currentPrice))
     : null;
-  const liveTrailingStop = getEffectiveTrailingStopPrice(trailingHighPrice, selectedTrailingStopPercent, tsActivation);
-  const trailingStopTriggered = currentPrice !== null && liveTrailingStop !== null && currentPrice <= liveTrailingStop;
+  const trailingStopStatus = getTrailingStopStatus(trailingHighPrice, selectedTrailingStopPercent, tsActivation, currentPrice);
 
   const targets = [
     { label: 'Break-even', price: breakEvenPrice },
@@ -324,8 +323,18 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
                   <Typography variant="body2">Gewählt: <strong>{fmt(selectedTrailingStopPercent * 100)} %</strong></Typography>
                   <Typography variant="body2">Aktiv ab <strong>{fmtEur(selectedActivationPrice)}</strong></Typography>
                   {trailingHighPrice !== null && <Typography variant="body2">Hoch seit Aktivierung: <strong>{fmtEur(trailingHighPrice)}</strong></Typography>}
-                  {liveTrailingStop !== null && <Typography variant="body2">Live-Stop: <strong>{fmtEur(liveTrailingStop)}</strong></Typography>}
-                  {trailingStopTriggered && <Chip label="Stop erreicht" size="small" color="error" />}
+                  {trailingStopStatus !== null && (
+                    <Typography variant="body2">
+                      Stop steht bei <strong>{fmtEur(trailingStopStatus.stopPrice)}</strong>
+                      {trailingStopStatus.atFloor ? ' (Mindestkurs)' : ''}
+                    </Typography>
+                  )}
+                  {trailingStopStatus?.distance != null && trailingStopStatus.distancePercent != null && !trailingStopStatus.triggered && (
+                    <Typography variant="body2">
+                      Abstand zum Stop: <strong>{fmt(trailingStopStatus.distancePercent * 100)} %</strong> ({fmtEur(trailingStopStatus.distance)})
+                    </Typography>
+                  )}
+                  {trailingStopStatus?.triggered && <Chip label="Stop erreicht" size="small" color="error" />}
                 </Box>
               )}
               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
@@ -333,14 +342,17 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
               </Typography>
               <Box display="grid" gridTemplateColumns="repeat(4, 1fr)" gap={1.5}>
                 {stops.map(({ drop, activationPrice }) => {
+                  // Usable only if a drop of `drop` off today's price still lands
+                  // above the net +1 % mark — otherwise the stop sits in the loss zone.
                   const reached = currentPrice !== null && currentPrice >= activationPrice;
+                  const stopNow = currentPrice === null ? null : currentPrice * (1 - drop);
                   const distDisplay = currentPrice === null
                     ? ''
-                    : reached ? '✓ möglich' : `noch ${fmtEur(activationPrice - currentPrice)}`;
+                    : reached ? `Stop ${fmtEur(stopNow)}` : `noch ${fmtEur(activationPrice - currentPrice)}`;
 
                   return (
                   <Paper key={drop} variant="outlined"
-                    sx={{ p: 1.5, textAlign: 'center', borderColor: reached ? 'warning.main' : 'divider', bgcolor: reached ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
+                    sx={{ p: 1.5, textAlign: 'center', opacity: reached ? 1 : 0.5, borderColor: reached ? 'warning.main' : 'divider', bgcolor: reached ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
                     <Typography variant="caption" color="text.secondary">{drop * 100} % ab</Typography>
                     <Typography variant="body2" fontWeight={700}>{fmtEur(activationPrice)}</Typography>
                     <Typography variant="caption" color={reached ? 'warning.main' : 'text.secondary'}>{distDisplay}</Typography>
