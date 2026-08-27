@@ -345,14 +345,19 @@ const PositionDetailModal: React.FC<Props> = ({ position, quote, fxRate, onClose
                   // Usable only if a drop of `drop` off today's price still lands
                   // above the net +1 % mark — otherwise the stop sits in the loss zone.
                   const reached = currentPrice !== null && currentPrice >= activationPrice;
-                  const stopNow = currentPrice === null ? null : currentPrice * (1 - drop);
+                  // The running stop trails the high since activation; every other
+                  // percentage is priced off today's quote instead.
+                  const isRunning = position.trailing_stop_active && drop === selectedTrailingStopPercent && trailingStopStatus !== null;
+                  const stopNow = isRunning
+                    ? trailingStopStatus!.stopPrice
+                    : (currentPrice === null ? null : currentPrice * (1 - drop));
                   const distDisplay = currentPrice === null
                     ? ''
-                    : reached ? `Stop ${fmtEur(stopNow)}` : `noch ${fmtEur(activationPrice - currentPrice)}`;
+                    : reached ? `${isRunning ? 'gesetzt: ' : ''}Stop ${fmtEur(stopNow)}` : `noch ${fmtEur(activationPrice - currentPrice)}`;
 
                   return (
-                  <Paper key={drop} variant="outlined"
-                    sx={{ p: 1.5, textAlign: 'center', opacity: reached ? 1 : 0.5, borderColor: reached ? 'warning.main' : 'divider', bgcolor: reached ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
+                  <Paper key={drop} variant={isRunning ? 'elevation' : 'outlined'} elevation={isRunning ? 4 : 0}
+                    sx={{ p: 1.5, textAlign: 'center', opacity: reached ? 1 : 0.5, border: 1, borderColor: isRunning ? 'error.main' : reached ? 'warning.main' : 'divider', bgcolor: reached ? 'rgba(255,167,38,0.08)' : 'background.paper' }}>
                     <Typography variant="caption" color="text.secondary">{drop * 100} % ab</Typography>
                     <Typography variant="body2" fontWeight={700}>{fmtEur(activationPrice)}</Typography>
                     <Typography variant="caption" color={reached ? 'warning.main' : 'text.secondary'}>{distDisplay}</Typography>

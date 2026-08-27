@@ -543,7 +543,11 @@ const Dashboard: React.FC = () => {
                                       <span className="fee-label">TS ab</span>
                                       {formatAmount(toNative(tsActivation), tsActivation, nativeCurrency, showEur)}
                                     </span>
-                                    {trailingStops.map(({ drop, activationPrice }, i) => {
+                                    {trailingStops
+                                      // The running stop is shown separately below, so the
+                                      // comparison list only covers the other percentages.
+                                      .filter(({ drop }) => !(position.trailing_stop_active && drop === trailingStopPercent))
+                                      .map(({ drop, activationPrice }, i) => {
                                       // Usable only if a drop of `drop` off today's price still
                                       // lands above the net +1 % mark — otherwise the stop would
                                       // sit in the loss zone.
