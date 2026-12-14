@@ -9,7 +9,6 @@
 #include "../repository/PositionRepository.hpp"
 #include "../repository/TransactionRepository.hpp"
 #include "../utils/CorsUtils.hpp"
-#include "../utils/EmailUtils.hpp"
 #include "../utils/JwtUtils.hpp"
 #include <algorithm>
 #include <memory>
@@ -261,109 +260,6 @@ public:
   }
 
   ENDPOINT("OPTIONS", "/api/positions/{id}/provider", optionsProvider) {
-    return createCorsPreflightResponse();
-  }
-
-  ENDPOINT("POST", "/api/positions/{id}/notify-trailing-stop", notifyTrailingStop,
-           REQUEST(std::shared_ptr<IncomingRequest>, request),
-           PATH(Int32, id),
-           BODY_DTO(Object<NotifyTrailingStopRequestDto>, body)) {
-    int userId = 0; std::string userEmail;
-    auto authError = authenticate(request, userId, userEmail);
-    if (authError) return authError;
-
-    auto posResult = m_positionRepository->findById(id, oatpp::Int32(userId));
-    if (!posResult->isSuccess()) {
-      return errorResponse(Status::CODE_404, "Position not found");
-    }
-    auto rows = posResult->fetch<oatpp::Vector<oatpp::Object<PositionDto>>>();
-    if (rows->empty()) {
-      return errorResponse(Status::CODE_404, "Position not found");
-    }
-    auto pos = rows[0];
-
-    if (pos->ts_notification_sent && *pos->ts_notification_sent) {
-      auto resp = ErrorResponseDto::createShared();
-      resp->success = true;
-      resp->message = "Already notified";
-      return createCorsDtoResponse(Status::CODE_200, resp);
-    }
-
-    // Mark as sent first to prevent duplicate sends on concurrent requests
-    m_positionRepository->setNotificationSent(id, oatpp::Int32(userId));
-
-    // Send email if SMTP is configured
-    const char* smtpUrl  = std::getenv("SMTP_URL");
-    const char* smtpUser = std::getenv("SMTP_USER");
-    const char* smtpPass = std::getenv("SMTP_PASS");
-    // Recipient is the logged-in user's email (from JWT), not a fixed env var
-    const std::string& notifyTo = userEmail;
-
-    std::string emailErr;
-    if (smtpUrl && smtpUser && smtpPass && !notifyTo.empty() &&
-        std::string(smtpUrl).size() > 0) {
-
-      std::string ticker = pos->ticker ? std::string(*pos->ticker) : "?";
-      std::string name   = pos->name   ? std::string(*pos->name)   : "?";
-      double currentPrice = body->current_price ? *body->current_price : 0.0;
-
-      double qty      = pos->quantity      ? *pos->quantity      : 0.0;
-      double pCost    = pos->purchase_cost ? *pos->purchase_cost : 0.0;
-      double pFee     = pos->purchase_fee  ? *pos->purchase_fee  : 0.0;
-      double sfFixed  = pos->sell_fee_fixed   ? *pos->sell_fee_fixed   : 0.0;
-      double sfPct    = pos->sell_fee_percent ? *pos->sell_fee_percent : 0.0;
-      double taxRate  = pos->tax_rate ? *pos->tax_rate : 26.375;
-
-      double acq      = pCost + pFee;
-      double sfpd     = sfPct / 100.0;
-      double trd      = taxRate / 100.0;
-      double sdenom   = qty * (1.0 - sfpd);
-      double tsAct    = 0.0;
-      if (sdenom > 0 && trd < 1.0) {
-        tsAct = (acq * (1.0 + 0.01 - trd) / (1.0 - trd) + sfFixed) / sdenom;
-      }
-      const auto tsActivationForDrop = [&](double drop) {
-        return tsAct / (1.0 - drop);
-      };
-
-      char buf[512];
-      snprintf(buf, sizeof(buf),
-        "Hallo,\n\n"
-        "der Trailing Stop fuer %s (%s) wurde erreicht!\n\n"
-        "Aktueller Kurs:       %.2f EUR\n"
-        "TS-Aktivierung ab:    %.2f EUR\n\n"
-        "Erforderlicher Kurs je Trailing-Stop-Abstand\n"
-        "(damit der Stop mindestens +1%% netto absichert):\n"
-        "   8%%  ab: %.2f EUR\n"
-        "  10%%  ab: %.2f EUR\n"
-        "  12%%  ab: %.2f EUR\n"
-        "  15%%  ab: %.2f EUR\n\n"
-        "Bitte Trailing Stop jetzt setzen!\n\n"
-        "-- GiveMeTheMoney\n",
-        ticker.c_str(), name.c_str(),
-        currentPrice, tsAct,
-        tsActivationForDrop(0.08),
-        tsActivationForDrop(0.10),
-        tsActivationForDrop(0.12),
-        tsActivationForDrop(0.15)
-      );
-
-      std::string fromAddr = smtpUser;
-      std::string subject  = "Trailing Stop erreicht: " + ticker + " bei " +
-                             std::to_string((int)currentPrice) + " EUR";
-
-      emailErr = EmailUtils::send(smtpUrl, smtpUser, smtpPass, fromAddr, notifyTo.c_str(), subject, std::string(buf));
-    } else {
-      emailErr = "SMTP not configured";
-    }
-
-    auto resp = ErrorResponseDto::createShared();
-    resp->success = true;
-    resp->message = emailErr.empty() ? "Notification sent" : ("Email error: " + emailErr);
-    return createCorsDtoResponse(Status::CODE_200, resp);
-  }
-
-  ENDPOINT("OPTIONS", "/api/positions/{id}/notify-trailing-stop", optionsNotifyTS) {
     return createCorsPreflightResponse();
   }
 

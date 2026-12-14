@@ -26,6 +26,7 @@ CREATE TABLE positions (
   quote_provider VARCHAR(20) NOT NULL DEFAULT 'yahoo',
   trailing_stop_active BOOLEAN NOT NULL DEFAULT FALSE,
   ts_notification_sent BOOLEAN NOT NULL DEFAULT FALSE,
+  ts_stop_hit_sent BOOLEAN NOT NULL DEFAULT FALSE,
   highest_price DECIMAL(12, 4),
   trailing_stop_percent DECIMAL(5, 2),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -59,7 +60,25 @@ CREATE TABLE transactions (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Watchlist with optional price alert (alert_price in the stock's native currency)
+CREATE TABLE watchlist (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ticker VARCHAR(20) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  currency VARCHAR(10),
+  alert_price DECIMAL(18, 6),
+  alert_direction VARCHAR(5) NOT NULL DEFAULT 'above',  -- above | below
+  alert_active BOOLEAN NOT NULL DEFAULT FALSE,
+  alert_triggered_at TIMESTAMP,
+  triggered_price DECIMAL(18, 6),
+  last_price DECIMAL(18, 6),
+  last_checked_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Create indexes for better query performance
+CREATE INDEX idx_watchlist_user_id ON watchlist(user_id);
 CREATE INDEX idx_positions_user_id ON positions(user_id);
 CREATE INDEX idx_users_email ON users(email);
 CREATE INDEX idx_transactions_position_id ON transactions(position_id);

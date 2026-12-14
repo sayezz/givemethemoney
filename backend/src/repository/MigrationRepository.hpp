@@ -86,6 +86,31 @@ public:
         "  ('Custom', 0.00, 0.0, 0.00, 0.0, FALSE) "
         ") AS v(name, bf, bp, sf, sp, def) "
         "WHERE NOT EXISTS (SELECT 1 FROM brokers b WHERE b.user_id = u.id AND b.name = v.name)")
+
+  // "Trailing stop hit" email flag (sent by the background checker).
+  QUERY(addTsStopHitSent,
+        "ALTER TABLE positions ADD COLUMN IF NOT EXISTS ts_stop_hit_sent BOOLEAN NOT NULL DEFAULT FALSE")
+
+  // --- watchlist + price alerts ---------------------------------------------
+  // alert_price is stored in the stock's native quote currency.
+  QUERY(createWatchlist,
+        "CREATE TABLE IF NOT EXISTS watchlist ("
+        "id SERIAL PRIMARY KEY, "
+        "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+        "ticker VARCHAR(20) NOT NULL, "
+        "name VARCHAR(255) NOT NULL, "
+        "currency VARCHAR(10), "
+        "alert_price DECIMAL(18,6), "
+        "alert_direction VARCHAR(5) NOT NULL DEFAULT 'above', "
+        "alert_active BOOLEAN NOT NULL DEFAULT FALSE, "
+        "alert_triggered_at TIMESTAMP, "
+        "triggered_price DECIMAL(18,6), "
+        "last_price DECIMAL(18,6), "
+        "last_checked_at TIMESTAMP, "
+        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+
+  QUERY(indexWatchlist,
+        "CREATE INDEX IF NOT EXISTS idx_watchlist_user_id ON watchlist(user_id)")
 };
 
 #include OATPP_CODEGEN_END(DbClient)

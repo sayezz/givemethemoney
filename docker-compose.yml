@@ -28,6 +28,8 @@ services:
       SMTP_URL: ${SMTP_URL:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-60}
     ports:
       - "3001:3001"
     depends_on:

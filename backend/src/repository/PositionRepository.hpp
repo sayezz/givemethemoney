@@ -28,6 +28,7 @@ public:
         "CAST(trailing_stop_percent AS float8) AS trailing_stop_percent, "
         "trailing_stop_active, "
         "ts_notification_sent, "
+        "ts_stop_hit_sent, "
         "quote_provider, "
         "CAST(purchase_date AS text) AS purchase_date, "
         "CAST(created_at AS text) AS created_at "
@@ -56,6 +57,7 @@ public:
         "CAST(trailing_stop_percent AS float8) AS trailing_stop_percent, "
         "trailing_stop_active, "
         "ts_notification_sent, "
+        "ts_stop_hit_sent, "
         "quote_provider, "
         "CAST(purchase_date AS text) AS purchase_date, "
         "CAST(created_at AS text) AS created_at",
@@ -87,7 +89,7 @@ public:
         "CAST(tax_rate AS float8) AS tax_rate, "
         "CAST(highest_price AS float8) AS highest_price, "
         "CAST(trailing_stop_percent AS float8) AS trailing_stop_percent, "
-        "trailing_stop_active, ts_notification_sent, quote_provider, "
+        "trailing_stop_active, ts_notification_sent, ts_stop_hit_sent, quote_provider, "
         "CAST(purchase_date AS text) AS purchase_date, "
         "CAST(created_at AS text) AS created_at "
         "FROM positions WHERE id = :id AND user_id = :userId",
@@ -103,7 +105,9 @@ public:
         "UPDATE positions SET trailing_stop_active = :active, "
         "trailing_stop_percent = CAST(:trailingStopPercent AS numeric), "
         "highest_price = CAST(:highestPrice AS numeric), "
-        "ts_notification_sent = :notificationSent "
+        "ts_notification_sent = :notificationSent, "
+        // Any user change to the stop re-arms the "stop hit" email.
+        "ts_stop_hit_sent = FALSE "
         "WHERE id = :id AND user_id = :userId",
         PARAM(oatpp::Int32, id),
         PARAM(oatpp::Int32, userId),
@@ -112,10 +116,49 @@ public:
         PARAM(oatpp::Float64, highestPrice),
         PARAM(oatpp::Boolean, notificationSent))
 
-  QUERY(setNotificationSent,
-        "UPDATE positions SET ts_notification_sent = TRUE WHERE id = :id AND user_id = :userId",
+  // --- background trailing-stop checker --------------------------------------
+  // Positions that still need an activation email or have a running stop.
+  QUERY(findMonitored,
+        "SELECT p.id, p.ticker, p.name, "
+        "CAST(p.quantity AS float8) AS quantity, "
+        "CAST(p.purchase_cost AS float8) AS purchase_cost, "
+        "CAST(p.purchase_fee AS float8) AS purchase_fee, "
+        "CAST(p.sell_fee_fixed AS float8) AS sell_fee_fixed, "
+        "CAST(p.sell_fee_percent AS float8) AS sell_fee_percent, "
+        "CAST(p.tax_rate AS float8) AS tax_rate, "
+        "CAST(p.highest_price AS float8) AS highest_price, "
+        "CAST(p.trailing_stop_percent AS float8) AS trailing_stop_percent, "
+        "p.trailing_stop_active, p.ts_notification_sent, p.ts_stop_hit_sent, u.email "
+        "FROM positions p JOIN users u ON u.id = p.user_id "
+        "WHERE p.quantity > 0 AND (p.ts_notification_sent = FALSE "
+        "OR (p.trailing_stop_active = TRUE AND p.ts_stop_hit_sent = FALSE))")
+
+  // Ratchet the high-water mark up (never down), only while the stop runs.
+  QUERY(raiseHighestPrice,
+        "UPDATE positions SET highest_price = CAST(:price AS numeric) "
+        "WHERE id = :id AND trailing_stop_active = TRUE "
+        "AND (highest_price IS NULL OR highest_price < CAST(:price AS numeric))",
         PARAM(oatpp::Int32, id),
-        PARAM(oatpp::Int32, userId))
+        PARAM(oatpp::Float64, price))
+
+  // Atomic claims so each email is sent at most once.
+  QUERY(claimActivationNotification,
+        "UPDATE positions SET ts_notification_sent = TRUE "
+        "WHERE id = :id AND ts_notification_sent = FALSE RETURNING id",
+        PARAM(oatpp::Int32, id))
+
+  QUERY(releaseActivationNotification,
+        "UPDATE positions SET ts_notification_sent = FALSE WHERE id = :id",
+        PARAM(oatpp::Int32, id))
+
+  QUERY(claimStopHitNotification,
+        "UPDATE positions SET ts_stop_hit_sent = TRUE "
+        "WHERE id = :id AND trailing_stop_active = TRUE AND ts_stop_hit_sent = FALSE RETURNING id",
+        PARAM(oatpp::Int32, id))
+
+  QUERY(releaseStopHitNotification,
+        "UPDATE positions SET ts_stop_hit_sent = FALSE WHERE id = :id",
+        PARAM(oatpp::Int32, id))
 
   QUERY(setQuoteProvider,
         "UPDATE positions SET quote_provider = :provider WHERE id = :id AND user_id = :userId",

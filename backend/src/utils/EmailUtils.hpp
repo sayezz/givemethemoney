@@ -5,6 +5,7 @@
 #include <string>
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 
 class EmailUtils {
   struct Payload {
@@ -70,6 +71,22 @@ public:
     curl_slist_free_all(rcpt);
     curl_easy_cleanup(curl);
     return err;
+  }
+
+  static constexpr const char* kNotConfigured = "SMTP not configured";
+
+  // Sends via the SMTP_URL / SMTP_USER / SMTP_PASS environment settings.
+  // Returns "" on success, kNotConfigured if SMTP is not set up, else the error.
+  static std::string sendConfigured(const std::string& toAddr,
+                                    const std::string& subject,
+                                    const std::string& body) {
+    const char* smtpUrl  = std::getenv("SMTP_URL");
+    const char* smtpUser = std::getenv("SMTP_USER");
+    const char* smtpPass = std::getenv("SMTP_PASS");
+    if (!smtpUrl || !*smtpUrl || !smtpUser || !*smtpUser || !smtpPass || toAddr.empty()) {
+      return kNotConfigured;
+    }
+    return send(smtpUrl, smtpUser, smtpPass, smtpUser, toAddr, subject, body);
   }
 };
 

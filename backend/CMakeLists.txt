@@ -9,6 +9,7 @@ find_package(oatpp 1.3.0 REQUIRED)
 find_package(oatpp-postgresql 1.3.0 REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
+find_package(Threads REQUIRED)
 
 # Source files
 file(GLOB_RECURSE APP_SOURCES 
@@ -25,6 +26,7 @@ target_link_libraries(investment_tracker
   OpenSSL::Crypto
   OpenSSL::SSL
   CURL::libcurl
+  Threads::Threads
 )
 
 # Include directories

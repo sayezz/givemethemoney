@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   AppBar, Toolbar, Typography, Box, Paper, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Button, IconButton, Chip, Alert,
-  CircularProgress, Switch, FormControlLabel, Tooltip, Select, useTheme,
+  CircularProgress, Switch, FormControlLabel, Tooltip, Select, Tabs, Tab, useTheme,
 } from '@mui/material';
 import FlagIcon from '@mui/icons-material/Flag';
 import CloseIcon from '@mui/icons-material/Close';
@@ -21,6 +21,7 @@ import AddPositionForm from '../components/AddPositionForm';
 import PositionDetailModal from '../components/PositionDetailModal';
 import PortfolioAnalysis from '../components/PortfolioAnalysis';
 import BrokerSettings from '../components/BrokerSettings';
+import Watchlist from '../components/Watchlist';
 import { normalizeQuote, formatAmount } from '../utils/currency';
 import { positionMetrics } from '../utils/metrics';
 import { buildTrailingStopLevels, getTrailingStopActivationPrice, getTrailingStopStatus } from '../utils/portfolio';
@@ -54,6 +55,10 @@ const Dashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [tab, setTab] = useState<'portfolio' | 'watchlist'>(
+    () => (localStorage.getItem('dashboardTab') === 'watchlist' ? 'watchlist' : 'portfolio'),
+  );
+  useEffect(() => { localStorage.setItem('dashboardTab', tab); }, [tab]);
 
   const fxRatesRef = useRef<FxRates>({});
   useEffect(() => { fxRatesRef.current = fxRates; }, [fxRates]);
@@ -105,8 +110,10 @@ const Dashboard: React.FC = () => {
     }
   }, []);
 
-  const loadPositions = useCallback(async () => {
-    setLoading(true);
+  // `silent` refreshes without the spinner (used by auto-update to pick up
+  // state the backend monitor changed, e.g. the trailing-stop high).
+  const loadPositions = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setLoadError('');
     try {
       const { data } = await axios.get(`${API_URL}/positions`);
@@ -138,62 +145,9 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => {
     if (positions.length === 0 || !autoUpdate) return;
-    const interval = setInterval(() => loadQuotes(positions), 20000);
+    const interval = setInterval(() => loadPositions(true), 20000);
     return () => clearInterval(interval);
-  }, [positions, loadQuotes, autoUpdate]);
-
-  useEffect(() => {
-    if (positions.length === 0 || Object.keys(quotes).length === 0) return;
-    const toSync = positions.flatMap((position) => {
-      if (!position.trailing_stop_active || position.trailing_stop_percent == null) return [];
-      const price = priceInEur(quotes[position.id]);
-      if (price == null) return [];
-      if (position.highest_price != null && price <= position.highest_price) return [];
-      return [{ id: position.id, highestPrice: price }];
-    });
-    if (toSync.length === 0) return;
-    Promise.allSettled(
-      toSync.map((position) =>
-        axios.patch(`${API_URL}/positions/${position.id}/trailing-stop`, {
-          trailing_stop_active: true,
-          trailing_stop_percent: positions.find((p) => p.id === position.id)?.trailing_stop_percent,
-          current_price: position.highestPrice,
-        })
-      )
-    ).then(() => {
-      setPositions((prev) => prev.map((position) => {
-        const synced = toSync.find((item) => item.id === position.id);
-        return synced ? { ...position, highest_price: synced.highestPrice } : position;
-      }));
-    });
-  }, [quotes]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Fire trailing-stop email notification (once per position), in EUR.
-  useEffect(() => {
-    if (positions.length === 0 || Object.keys(quotes).length === 0) return;
-    const toNotify = positions.filter((p) => {
-      const quote = quotes[p.id];
-      if (p.ts_notification_sent || quote == null) return false;
-      const price = priceInEur(quote);
-      if (price == null) return false;
-      const acq = p.purchase_cost + (p.purchase_fee || 0);
-      const sfpd = (p.sell_fee_percent || 0) / 100;
-      const sff = p.sell_fee_fixed || 0;
-      const trd = (p.tax_rate || 26) / 100;
-      const sd = p.quantity * (1 - sfpd);
-      if (sd <= 0 || trd >= 1) return false;
-      const tsAct = (acq * (1 + 0.01 - trd) / (1 - trd) + sff) / sd;
-      return price >= tsAct;
-    });
-    if (toNotify.length === 0) return;
-    Promise.allSettled(
-      toNotify.map((p) =>
-        axios.post(`${API_URL}/positions/${p.id}/notify-trailing-stop`, {
-          current_price: priceInEur(quotes[p.id]), ticker: p.ticker, name: p.name,
-        })
-      )
-    ).then(() => loadPositions());
-  }, [quotes]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [positions.length, loadPositions, autoUpdate]);
 
   const handleLogout = () => { logout(); navigate('/login'); };
   const handleCreated = () => { setShowForm(false); loadPositions(); };
@@ -285,6 +239,21 @@ const Dashboard: React.FC = () => {
         </Toolbar>
       </AppBar>
 
+      <Box sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+          <Tab value="portfolio" label="Portfolio" />
+          <Tab value="watchlist" label="Watchlist" />
+        </Tabs>
+      </Box>
+
+      {tab === 'watchlist' && (
+        <Box sx={{ p: 3 }}>
+          <Typography variant="h5" fontWeight={600} mb={2}>Watchlist</Typography>
+          <Watchlist />
+        </Box>
+      )}
+
+      {tab === 'portfolio' && (
       <Box sx={{ p: 3 }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
           <Typography variant="h5" fontWeight={600}>Deine Investments</Typography>
@@ -329,7 +298,7 @@ const Dashboard: React.FC = () => {
                 control={<Switch checked={showIrr} onChange={(e) => setShowIrr(e.target.checked)} size="small" />}
                 label={<Typography variant="body2">IRR p.a.</Typography>}
               />
-              <Button size="small" startIcon={<RefreshIcon />} onClick={() => loadQuotes(positions)}>
+              <Button size="small" startIcon={<RefreshIcon />} onClick={() => loadPositions(true)}>
                 Aktualisieren
               </Button>
               <Button size="small" variant={showAnalysis ? 'contained' : 'outlined'} startIcon={<InsightsIcon />} onClick={() => setShowAnalysis((v) => !v)}>
@@ -581,10 +550,10 @@ const Dashboard: React.FC = () => {
                                         {trailingStopStatus.distance !== null && trailingStopStatus.distancePercent !== null && (
                                           <>
                                             <span className="fee-sep">·</span>
-                                            <span className={`fee-group${trailingStopStatus.triggered ? ' fee-ts-triggered' : ''}`}>
+                                            <span className={`fee-group${trailingStopStatus.triggered || position.ts_stop_hit_sent ? ' fee-ts-triggered' : ''}`}>
                                               <span className="fee-label">Abstand</span>
-                                              {trailingStopStatus.triggered
-                                                ? 'Stop erreicht'
+                                              {trailingStopStatus.triggered || position.ts_stop_hit_sent
+                                                ? (position.ts_stop_hit_sent ? 'Stop erreicht · E-Mail verschickt' : 'Stop erreicht')
                                                 : `${(trailingStopStatus.distancePercent * 100).toFixed(2)} % · ${formatAmount(toNative(trailingStopStatus.distance), trailingStopStatus.distance, nativeCurrency, showEur)}`}
                                             </span>
                                           </>
@@ -618,6 +587,7 @@ const Dashboard: React.FC = () => {
           </>
         )}
       </Box>
+      )}
     </Box>
   );
 };

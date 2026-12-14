@@ -10,6 +10,8 @@
 #include "controller/PositionsController.hpp"
 #include "controller/StocksController.hpp"
 #include "controller/BrokersController.hpp"
+#include "controller/WatchlistController.hpp"
+#include "service/BackgroundMonitor.hpp"
 #include "database/Database.hpp"
 #include "repository/MigrationRepository.hpp"
 
@@ -82,6 +84,9 @@ int main() {
     migrations->createBrokers();
     migrations->indexBrokers();
     migrations->seedBrokers();
+    migrations->addTsStopHitSent();
+    migrations->createWatchlist();
+    migrations->indexWatchlist();
     std::cout << "Schema migrations applied." << std::endl;
   }
 
@@ -89,11 +94,18 @@ int main() {
   auto positionsController = std::make_shared<PositionsController>(objectMapper, database);
   auto stocksController = std::make_shared<StocksController>(objectMapper);
   auto brokersController = std::make_shared<BrokersController>(objectMapper, database);
+  auto watchlistController = std::make_shared<WatchlistController>(objectMapper, database);
 
   router->addController(authController);
   router->addController(positionsController);
   router->addController(stocksController);
   router->addController(brokersController);
+  router->addController(watchlistController);
+
+  // Server-side checks (watchlist price alerts, trailing stops): they run
+  // independently of any open browser; the web UI only visualizes the state.
+  auto backgroundMonitor = std::make_shared<BackgroundMonitor>(database->getExecutor(), objectMapper);
+  backgroundMonitor->start();
 
   OATPP_COMPONENT(std::shared_ptr<oatpp::network::ServerConnectionProvider>, connectionProvider);
   OATPP_COMPONENT(std::shared_ptr<oatpp::network::ConnectionHandler>, connectionHandler);

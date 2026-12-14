@@ -19,6 +19,7 @@ export interface Position {
   quote_provider: string;
   trailing_stop_active: boolean;
   ts_notification_sent: boolean;
+  ts_stop_hit_sent?: boolean;
   highest_price?: number | null;
   trailing_stop_percent?: number | null;
   purchase_date?: string | null;
@@ -61,6 +62,25 @@ export interface Broker {
   sell_fee_percent: number;
   tax_rate: number;
   is_default: boolean;
+}
+
+export type AlertDirection = 'above' | 'below';
+
+// A watchlist entry with an optional price alert. alert_price is in the
+// stock's native quote currency (GBp/GBX normalized to GBP).
+export interface WatchlistItem {
+  id: number;
+  ticker: string;
+  name: string;
+  currency?: string | null;
+  alert_price?: number | null;
+  alert_direction: AlertDirection;
+  alert_active: boolean;
+  alert_triggered_at?: string | null;
+  triggered_price?: number | null;
+  last_price?: number | null;
+  last_checked_at?: string | null;
+  created_at: string;
 }
 
 export interface StockSearchResult {

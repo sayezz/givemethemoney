@@ -67,6 +67,7 @@ class PositionDto : public oatpp::DTO {
   DTO_FIELD(Float64, trailing_stop_percent, "trailing_stop_percent");
   DTO_FIELD(Boolean, trailing_stop_active);
   DTO_FIELD(Boolean, ts_notification_sent);
+  DTO_FIELD(Boolean, ts_stop_hit_sent);
   DTO_FIELD(String, quote_provider);
   DTO_FIELD(String, purchase_date);
   DTO_FIELD(String, created_at);
@@ -151,11 +152,82 @@ class TrailingStopRequestDto : public oatpp::DTO {
   DTO_FIELD(Float64, current_price, "current_price");
 };
 
-class NotifyTrailingStopRequestDto : public oatpp::DTO {
-  DTO_INIT(NotifyTrailingStopRequestDto, DTO)
-  DTO_FIELD(Float64, current_price);
-  DTO_FIELD(String,  ticker);
-  DTO_FIELD(String,  name);
+// --- Watchlist / price alerts -------------------------------------------------
+// alert_price is in the stock's native quote currency (GBp/GBX normalized to GBP).
+class WatchlistItemDto : public oatpp::DTO {
+  DTO_INIT(WatchlistItemDto, DTO)
+  DTO_FIELD(Int32, id);
+  DTO_FIELD(String, ticker);
+  DTO_FIELD(String, name);
+  DTO_FIELD(String, currency);
+  DTO_FIELD(Float64, alert_price, "alert_price");
+  DTO_FIELD(String, alert_direction);          // above | below
+  DTO_FIELD(Boolean, alert_active);
+  DTO_FIELD(String, alert_triggered_at, "alert_triggered_at");
+  DTO_FIELD(Float64, triggered_price, "triggered_price");
+  DTO_FIELD(Float64, last_price, "last_price");
+  DTO_FIELD(String, last_checked_at, "last_checked_at");
+  DTO_FIELD(String, created_at);
+};
+
+class WatchlistRequestDto : public oatpp::DTO {
+  DTO_INIT(WatchlistRequestDto, DTO)
+  DTO_FIELD(String, ticker);
+  DTO_FIELD(String, name);
+  DTO_FIELD(String, currency);
+  DTO_FIELD(Float64, alert_price, "alert_price");
+  DTO_FIELD(String, alert_direction);
+  DTO_FIELD(Boolean, alert_active);
+};
+
+class WatchlistListResponseDto : public oatpp::DTO {
+  DTO_INIT(WatchlistListResponseDto, DTO)
+  DTO_FIELD(Boolean, success);
+  DTO_FIELD(Vector<Object<WatchlistItemDto>>, items);
+};
+
+class WatchlistResponseDto : public oatpp::DTO {
+  DTO_INIT(WatchlistResponseDto, DTO)
+  DTO_FIELD(Boolean, success);
+  DTO_FIELD(String, message);
+  DTO_FIELD(Object<WatchlistItemDto>, item);
+};
+
+class IdRowDto : public oatpp::DTO {
+  DTO_INIT(IdRowDto, DTO)
+  DTO_FIELD(Int32, id);
+};
+
+// Position row used by the background trailing-stop checker (EUR values).
+class MonitoredPositionRow : public oatpp::DTO {
+  DTO_INIT(MonitoredPositionRow, DTO)
+  DTO_FIELD(Int32, id);
+  DTO_FIELD(String, ticker);
+  DTO_FIELD(String, name);
+  DTO_FIELD(Float64, quantity);
+  DTO_FIELD(Float64, purchase_cost);
+  DTO_FIELD(Float64, purchase_fee);
+  DTO_FIELD(Float64, sell_fee_fixed);
+  DTO_FIELD(Float64, sell_fee_percent);
+  DTO_FIELD(Float64, tax_rate);
+  DTO_FIELD(Float64, highest_price, "highest_price");
+  DTO_FIELD(Float64, trailing_stop_percent, "trailing_stop_percent");
+  DTO_FIELD(Boolean, trailing_stop_active);
+  DTO_FIELD(Boolean, ts_notification_sent);
+  DTO_FIELD(Boolean, ts_stop_hit_sent);
+  DTO_FIELD(String, email);
+};
+
+// Row used by the background alert checker (joined with the owner's email).
+class ArmedAlertRow : public oatpp::DTO {
+  DTO_INIT(ArmedAlertRow, DTO)
+  DTO_FIELD(Int32, id);
+  DTO_FIELD(String, ticker);
+  DTO_FIELD(String, name);
+  DTO_FIELD(String, currency);
+  DTO_FIELD(Float64, alert_price, "alert_price");
+  DTO_FIELD(String, alert_direction);
+  DTO_FIELD(String, email);
 };
 
 class UpdateProviderRequestDto : public oatpp::DTO {
